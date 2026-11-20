@@ -13,7 +13,9 @@ declare module 'fastify' {
 
 export async function buildApp(): Promise<FastifyInstance> {
     const app: FastifyInstance = Fastify({
-        trustProxy: true,
+        // Only our own proxy may set X-Forwarded-For; `true` let clients pick their IP and skip
+        // per-IP rate limits. Override with TRUST_PROXY (comma-separated IPs/CIDRs).
+        trustProxy: process.env.TRUST_PROXY ?? 'loopback,uniquelocal',
         logger: process.env.NODE_ENV !== 'test'
             ? { timestamp: () => `, "time":"${new Date().toISOString()}"` }
             : false,
