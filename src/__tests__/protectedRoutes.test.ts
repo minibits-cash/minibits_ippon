@@ -5,6 +5,7 @@ import { Amount, MintQuoteState, MeltQuoteState } from '@cashu/cashu-ts'
 // ── hoisted mock fns ──────────────────────────────────────────────────────────
 
 const mocks = vi.hoisted(() => ({
+    dnsLookup: vi.fn(),
     prismaWalletFindUnique: vi.fn(),
     prismaWalletCreate: vi.fn(),
     prismaWalletDelete: vi.fn(),
@@ -80,6 +81,11 @@ vi.mock('@cashu/cashu-ts', async (importOriginal) => {
 })
 
 vi.stubGlobal('fetch', vi.fn())
+
+// Lightning address hosts resolve to a public IP unless a test says otherwise.
+vi.mock('node:dns/promises', () => ({
+    lookup: mocks.dnsLookup,
+}))
 
 // ── app under test ────────────────────────────────────────────────────────────
 
@@ -327,6 +333,7 @@ describe('POST /v1/wallet/pay', () => {
     beforeEach(async () => {
         vi.clearAllMocks()
         mocks.prismaWalletFindUnique.mockResolvedValue(WALLET)
+        mocks.dnsLookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
         mocks.createMeltQuote.mockResolvedValue({
             quote: 'melt-q1', amount: Amount.from(1000), fee_reserve: Amount.from(10),
             state: MeltQuoteState.UNPAID, expiry: 3600,
@@ -390,6 +397,54 @@ describe('POST /v1/wallet/pay', () => {
         })
         expect(res.statusCode).toBe(200)
         expect(mocks.createMeltQuote).toHaveBeenCalledWith('lnbc10u_from_lnurl', WALLET.mint)
+    })
+
+    it('rejects a lightning address whose host resolves to a private IP, without fetching', async () => {
+        mocks.dnsLookup.mockResolvedValue([{ address: '127.0.0.1', family: 4 }])
+        const mockFetch = vi.fn()
+        vi.stubGlobal('fetch', mockFetch)
+
+        const res = await post(app, '/v1/wallet/pay', {
+            lightning_address: 'user@internal.example.com', amount: 1000, unit: 'sat',
+        })
+        expect(res.statusCode).toBe(400)
+        expect(mockFetch).not.toHaveBeenCalled()
+    })
+
+    it('rejects a malformed lightning address (port, path, IP literal)', async () => {
+        for (const addr of ['u@127.0.0.1:3003', 'u@host.com/x#', 'u@[::1]']) {
+            const res = await post(app, '/v1/wallet/pay', { lightning_address: addr, amount: 1000, unit: 'sat' })
+            expect(res.statusCode).toBe(400)
+        }
+    })
+
+    it('rejects an LNURL callback pointing at a private address', async () => {
+        const mockFetch = vi.fn().mockResolvedValueOnce({
+            json: () => Promise.resolve({ callback: 'https://169.254.169.254/latest' }),
+        })
+        vi.stubGlobal('fetch', mockFetch)
+        mocks.dnsLookup.mockImplementation(async (host: string) =>
+            [{ address: host === '169.254.169.254' ? host : '93.184.216.34', family: 4 }])
+
+        const res = await post(app, '/v1/wallet/pay', {
+            lightning_address: 'user@example.com', amount: 1000, unit: 'sat',
+        })
+        expect(res.statusCode).toBe(400)
+        expect(mockFetch).toHaveBeenCalledTimes(1)
+    })
+
+    it('applies max pay to the invoice amount, not the client-supplied amount', async () => {
+        mocks.createMeltQuote.mockResolvedValue({
+            quote: 'melt-big', amount: Amount.from(99999), fee_reserve: Amount.from(10),
+            state: MeltQuoteState.UNPAID, expiry: 3600,
+        })
+
+        const res = await post(app, '/v1/wallet/pay', {
+            bolt11_request: 'lnbc1m_big', amount: 1, unit: 'sat',
+        })
+        expect(res.statusCode).toBe(400)
+        expect(res.json().error.name).toBe('LIMIT_ERROR')
+        expect(mocks.meltProofs).not.toHaveBeenCalled()
     })
 })
 

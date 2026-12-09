@@ -7,7 +7,9 @@ import {
     getEncodedToken,
     CheckStateEnum,
     decodePaymentRequest,
+    Amount,
 } from '@cashu/cashu-ts'
+import { fetchPublicJson } from '../utils/publicUrl'
 import { decode as bolt11Decode } from '@gandlaf21/bolt11-decode'
 import { bearerAuthHandler } from '../handlers/bearerAuth'
 import { log } from '../services/logService'
@@ -527,10 +529,15 @@ export const protectedRoutes: FastifyPluginCallback = (instance, opts, done) => 
 
         // Resolve lightning address to bolt11 invoice
         if (lightning_address && !invoice) {
+            // Strict shape: a hostname only, so no port, path, userinfo or '#' tricks reach the URL.
+            const match = /^([a-z0-9._+-]+)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i.exec(lightning_address.trim())
+            if (!match) {
+                throw new AppError(400, Err.VALIDATION_ERROR, 'Invalid lightning address', { caller: 'Pay', reqId: req.id })
+            }
+            const [, name, domain] = match
+
             try {
-                const [name, domain] = lightning_address.split('@')
-                const lnurlResponse = await fetch(`https://${domain}/.well-known/lnurlp/${name}`)
-                const lnurlData = await lnurlResponse.json() as any
+                const lnurlData = await fetchPublicJson(`https://${domain}/.well-known/lnurlp/${name}`, 'Pay')
 
                 if (lnurlData.status === 'ERROR') {
                     throw new Error(lnurlData.reason || 'LNURL error')
@@ -540,8 +547,8 @@ export const protectedRoutes: FastifyPluginCallback = (instance, opts, done) => 
                 const callbackUrl = new URL(lnurlData.callback)
                 callbackUrl.searchParams.set('amount', String(amountMsat))
 
-                const invoiceResponse = await fetch(callbackUrl.toString())
-                const invoiceData = await invoiceResponse.json() as any
+                // The callback is chosen by the remote server, so it gets the same public-only check.
+                const invoiceData = await fetchPublicJson(callbackUrl.toString(), 'Pay')
 
                 if (invoiceData.status === 'ERROR') {
                     throw new Error(invoiceData.reason || 'Failed to get invoice from lightning address')
@@ -558,6 +565,13 @@ export const protectedRoutes: FastifyPluginCallback = (instance, opts, done) => 
         }
 
         const meltQuote = await WalletService.createMeltQuote(invoice, wallet.mint)
+
+        // `amount` in the body is only a hint: the invoice decides what is paid, so the limit applies to it.
+        const quotedAmount = Amount.from(meltQuote.amount).toNumber()
+        if (quotedAmount > maxPay) {
+            throw new AppError(400, Err.LIMIT_ERROR, `Invoice amount ${quotedAmount} exceeds max pay limit of ${maxPay}`, { caller: 'Pay', reqId: req.id })
+        }
+
         const meltResponse = await WalletService.meltProofs(wallet.id, meltQuote, wallet.mint)
 
         log.info('POST /v1/wallet/pay', {
