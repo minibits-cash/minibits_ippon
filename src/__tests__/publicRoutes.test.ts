@@ -173,4 +173,20 @@ describe('POST /v1/wallet', () => {
         expect(res.statusCode).toBe(400)
         expect(mocks.prismaWalletDelete).toHaveBeenCalledWith({ where: { id: CREATED_WALLET.id } })
     })
+
+    it('cleans up wallet when receive fails with an AppError (e.g. unknown keyset)', async () => {
+        const { default: AppError, Err } = await import('../utils/AppError')
+        mocks.receiveToken.mockRejectedValue(new AppError(400, Err.VALIDATION_ERROR, 'unknown keyset'))
+        mocks.getTokenAmount.mockReturnValue(100)
+
+        const res = await app.inject({
+            method: 'POST',
+            url: '/v1/wallet',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ token: 'cashuBforged' }),
+        })
+
+        expect(res.statusCode).toBe(400)
+        expect(mocks.prismaWalletDelete).toHaveBeenCalledWith({ where: { id: CREATED_WALLET.id } })
+    })
 })

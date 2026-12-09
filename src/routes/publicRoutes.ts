@@ -158,20 +158,20 @@ export const publicRoutes: FastifyPluginCallback = (instance, opts, done) => {
         // If a token was provided, receive it immediately
         if (token) {
             const maxBalance = wallet.maxBalance ?? parseInt(process.env.MAX_BALANCE || '100000')
-            const tokenAmount = WalletService.getTokenAmount(token)
-            if (tokenAmount > maxBalance) {
-                await discardWallet(wallet.id)
-                throw new AppError(400, Err.LIMIT_ERROR, `Token amount ${tokenAmount} exceeds max balance ${maxBalance}`, { caller: 'CreateWallet' })
-            }
 
             try {
+                const tokenAmount = WalletService.getTokenAmount(token)
+                if (tokenAmount > maxBalance) {
+                    throw new AppError(400, Err.LIMIT_ERROR, `Token amount ${tokenAmount} exceeds max balance ${maxBalance}`, { caller: 'CreateWallet' })
+                }
                 const newProofs = await WalletService.receiveToken(wallet.id, token, resolvedMintUrl)
                 balance = WalletService.getProofsAmount(newProofs)
             } catch (e: any) {
-                if (e instanceof AppError) throw e
+                // Any failure must remove the wallet, or a bad token leaves an orphan row behind.
                 // receiveToken persists each swap batch as it completes, so a partial failure can
                 // leave proofs behind. They must go before the wallet row they reference.
                 await discardWallet(wallet.id)
+                if (e instanceof AppError) throw e
                 throw new AppError(400, Err.VALIDATION_ERROR, `Failed to receive initial token: ${e.message}`, { caller: 'CreateWallet' })
             }
         }
