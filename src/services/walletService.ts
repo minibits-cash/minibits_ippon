@@ -95,6 +95,11 @@ const getWallet = async function (mintUrl: string): Promise<Wallet> {
         return cached.wallet
     }
 
+    // Mint URLs can come from user-supplied tokens: never contact (or cache) a mint we don't serve.
+    if (!getMintUrls().includes(mintUrl)) {
+        throw new AppError(400, Err.VALIDATION_ERROR, `Unsupported mint: ${mintUrl}`, { caller: 'getWallet' })
+    }
+
     const unit = process.env.UNIT || 'sat'
 
     log.debug('[getWallet] Creating new cashu-ts wallet instance', { mintUrl, unit })

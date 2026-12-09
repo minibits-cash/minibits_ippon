@@ -357,6 +357,14 @@ export const protectedRoutes: FastifyPluginCallback = (instance, opts, done) => 
                 },
             },
         },
+        config: {
+            // Keyed by access key, not IP: the flood came from rotating IPs.
+            rateLimit: {
+                max: parseInt(process.env.RATE_LIMIT_MAX || '100'),
+                timeWindow: process.env.RATE_LIMIT_WINDOW || '1 minute',
+                keyGenerator: (req: FastifyRequest) => req.headers.authorization ?? req.ip,
+            },
+        },
     }, async (req: WalletCheckRequest, res: FastifyReply): Promise<WalletCheckResponse> => {
         const wallet = getAuthWallet(req)
         const { token: tokenStr } = req.body

@@ -309,6 +309,13 @@ describe('WalletService.decodeToken — NUT-02 v2 keyset resolution', () => {
     })
 })
 
+describe('WalletService.getWallet — mint allowlist', () => {
+    it('refuses a mint not in MINT_URLS without contacting it', async () => {
+        await expect(WalletService.getWallet('https://evil.example.com')).rejects.toMatchObject({ statusCode: 400 })
+        expect(mocks.walletLoadMint).not.toHaveBeenCalled()
+    })
+})
+
 describe('WalletService.receiveToken', () => {
     const MINT = 'https://testmint.example.com'
 
